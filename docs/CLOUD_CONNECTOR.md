@@ -249,7 +249,8 @@ The bearer token sits in plain text in this config file. Treat the file accordin
 ## Reference deployment (decommissioned 2026-10-12)
 
 The connector ran in production from late September to 2026-10-12. Claude Desktop then
-moved back to the local stdio server, and the resource group was deleted. It cost about
+moved back to the local stdio server, and the resource group was deleted (the soft-deleted
+Key Vault was purged on 2026-12-01, so nothing from it remains). It cost about
 $5/month, almost all of it the Basic container registry's flat daily fee; the Container
 App scaled to zero and stayed inside the free grant. This section records what was actually
 deployed so it can be rebuilt as it was. Secret values are not recorded here.
@@ -318,10 +319,8 @@ step 5 (Key Vault role), step 6 (secrets and env vars) and step 7 (probes).
 
 Key Vault notes for a rebuild:
 
-- **Within 90 days of 2026-10-12** the vault is soft-deleted, not gone, and its name is reserved.
-  Recover it with `az keyvault recover -n kv-todomcp-prod` (after `az group create`, since recovery needs
-  the original resource group to exist). That restores `BearerToken` and `EncryptionKey` too, so the
-  old secrets can be reused. Re-seed `TokenCache` anyway (steps 2–3), because the old refresh
-  token has likely gone stale.
-- **After 90 days** the name frees up; create the vault fresh and generate new secrets (step 1).
-- To reuse the name sooner without recovering, purge it: `az keyvault purge -n kv-todomcp-prod`.
+- The soft-deleted `kv-todomcp-prod` was **purged on 2026-12-01**. It can't be recovered, and
+  `TokenCache`, `BearerToken` and `EncryptionKey` went with it.
+- The name is free again. Create the vault fresh in `rg-todomcp-prod` (step 3), generate a new
+  bearer token and encryption key (step 1), and re-seed the token cache with the new key (step 2).
+- Every client then needs the new bearer token as `MSTODO_AUTH_TOKEN`.
