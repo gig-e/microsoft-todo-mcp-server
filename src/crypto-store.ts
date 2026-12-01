@@ -45,6 +45,22 @@ export function decrypt(data: Buffer, keyMaterial: string): string {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
 }
 
+/**
+ * Tries each candidate key in order and returns the plaintext from the first one that
+ * authenticates, or null if none do. GCM's auth tag makes a wrong key fail loudly rather
+ * than produce garbage, so trying keys in sequence is safe.
+ */
+export function decryptWithAnyKey(data: Buffer, keyCandidates: readonly string[]): string | null {
+  for (const keyMaterial of keyCandidates) {
+    try {
+      return decrypt(data, keyMaterial)
+    } catch {
+      // Wrong key for this ciphertext; try the next candidate.
+    }
+  }
+  return null
+}
+
 export function readEncryptedFile(path: string, keyMaterial: string): string | null {
   if (!existsSync(path)) {
     return null
