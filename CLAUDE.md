@@ -88,7 +88,7 @@ This is a Model Context Protocol (MCP) server that enables AI assistants to inte
 9. **Cross-List Helpers** (`src/agenda.ts`): Pure due-date bucketing, query matching, and the fan-out concurrency cap behind `search-tasks` and `get-agenda`
 10. **Token Store** (`src/token-store.ts`): `TokenStore` behind the MSAL cache plugin: `LocalFileTokenStore` (default) or `KeyVaultTokenStore` (`MSTODO_TOKEN_STORE=key-vault`, via `DefaultAzureCredential`)
 11. **HTTP Server** (`src/http-server.ts`): Cloud connector entry: `StreamableHTTPServerTransport` on `node:http`, `/mcp` gated by a constant-time bearer check, unauthenticated `GET /health`
-12. **Cloud Seeder** (`src/seed-cloud-token.ts`): Decrypts the local cache with the machine-ID key and re-encrypts it with `MSTODO_ENCRYPTION_KEY`; no Azure SDK, upload is a manual `az keyvault secret set`
+12. **Cloud Seeder** (`src/seed-cloud-token.ts`): Decrypts the local cache with whichever key wrote it (machine ID, then `MSTODO_ENCRYPTION_KEY`, via `decryptWithAnyKey`) and re-encrypts it with `MSTODO_ENCRYPTION_KEY`; no Azure SDK, upload is a manual `az keyvault secret set`
 13. **Local Proxy** (`src/local-proxy.ts`): stdio ↔ HTTP relay for Claude Desktop (replaces `mcp-remote`); tracks `Mcp-Session-Id` and unwraps SSE-framed responses
 
 ### Key Architectural Patterns
@@ -141,7 +141,7 @@ The server communicates with Microsoft Graph API v1.0:
 Cloud connector only (see `docs/CLOUD_CONNECTOR.md`):
 
 - `MSTODO_BEARER_TOKEN`: shared secret `http-server.ts` requires on `/mcp` (fatal if unset)
-- `MSTODO_ENCRYPTION_KEY`: fixed key material replacing the machine ID. **Never set it in a local `.env`**. The local cache would switch keys and `seed-cloud-token` (which always decrypts with the machine ID) would fail
+- `MSTODO_ENCRYPTION_KEY`: fixed key material replacing the machine ID. **Don't set it in a local `.env`**: the local cache would switch to that key and stop being machine-bound, with the key sitting next to the ciphertext. `seed-cloud-token` copes either way (it tries the machine ID, then this key)
 - `MSTODO_TOKEN_STORE=key-vault` + `MSTODO_KEYVAULT_URL` + `MSTODO_TOKEN_SECRET_NAME`: keep the cache in Key Vault (the managed identity needs read **and** write, since refreshes are written back)
 - `MSTODO_AUTH_TOKEN`: client side, read by `local-proxy.js`; same value as `MSTODO_BEARER_TOKEN`
 - `PORT`: HTTP listen port (Container Apps injects it; defaults to 8080)

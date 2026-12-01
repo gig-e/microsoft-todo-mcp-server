@@ -82,10 +82,10 @@ MSTODO_ENCRYPTION_KEY='<encryption-key>' pnpm run seed-cloud-token
 This writes `.cloud-token-cache.bin` (base64 ciphertext) in the current directory.
 
 > **Pass the key inline for this one command only. Don't put `MSTODO_ENCRYPTION_KEY` in your
-> local `.env`.** Locally the cache is encrypted with the machine-ID key, and the seed script
-> decrypts with that key. If `MSTODO_ENCRYPTION_KEY` is set in your local environment, the
-> local server will start encrypting its own cache with it instead, and seeding will fail to
-> decrypt.
+> local `.env`.** If it's set in your local environment, the local server encrypts its own
+> cache with it instead of the machine-ID key, so the cache is no longer bound to this machine.
+> Seeding works either way: the script tries the machine-ID key first, then
+> `MSTODO_ENCRYPTION_KEY`.
 
 ### 3. Create the Key Vault and upload the cache
 
