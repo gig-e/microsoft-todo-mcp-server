@@ -83,7 +83,7 @@ function retryDelayMs(response: Response, attempt: number): number {
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // Helper function for making Microsoft Graph API requests
-async function makeGraphRequest<T>(url: string, token: string, method = "GET", body?: any): Promise<T | null> {
+async function makeGraphRequest<T>(url: string, token: string, method = "GET", body?: unknown): Promise<T | null> {
   const headers = {
     "User-Agent": USER_AGENT,
     Accept: "application/json",
@@ -341,6 +341,32 @@ interface Task {
     contentType: string
   }
   categories?: string[]
+}
+
+interface DateTimeTimeZone {
+  dateTime: string
+  timeZone: string
+}
+
+/** Writable task fields for create (POST) and update (PATCH). On PATCH, `null` clears a date. */
+interface TaskWriteBody {
+  title?: string
+  body?: {
+    content: string
+    contentType: string
+  }
+  dueDateTime?: DateTimeTimeZone | null
+  startDateTime?: DateTimeTimeZone | null
+  reminderDateTime?: DateTimeTimeZone | null
+  importance?: string
+  isReminderOn?: boolean
+  status?: string
+  categories?: string[]
+}
+
+interface ChecklistItemWriteBody {
+  displayName?: string
+  isChecked?: boolean
 }
 
 interface ChecklistItem {
@@ -1092,7 +1118,7 @@ registerTool(
       }
 
       // Construct the task body with all supported properties
-      const taskBody: any = { title }
+      const taskBody: TaskWriteBody = { title }
 
       // Add optional properties if provided
       if (body) {
@@ -1225,7 +1251,7 @@ registerTool(
       }
 
       // Construct the task update body with all provided properties
-      const taskBody: any = {}
+      const taskBody: TaskWriteBody = {}
 
       // Add optional properties if provided
       if (title !== undefined) {
@@ -1511,7 +1537,7 @@ registerTool(
       }
 
       // Prepare the request body
-      const requestBody: any = {
+      const requestBody: ChecklistItemWriteBody = {
         displayName,
       }
 
@@ -1585,7 +1611,7 @@ registerTool(
       }
 
       // Prepare the update body, including only the fields that are provided
-      const requestBody: any = {}
+      const requestBody: ChecklistItemWriteBody = {}
 
       if (displayName !== undefined) {
         requestBody.displayName = displayName
@@ -2489,7 +2515,10 @@ registerTool(
       if (testType === "odata-select" || testType === "all") {
         results += "📊 Test 1: Using $select=* to retrieve all properties\n"
         try {
-          const response = await makeGraphRequest<any>(`${MS_GRAPH_BASE}/me/todo/lists?$select=*`, token)
+          const response = await makeGraphRequest<{ value?: Record<string, unknown>[] }>(
+            `${MS_GRAPH_BASE}/me/todo/lists?$select=*`,
+            token,
+          )
           if (response && response.value && response.value.length > 0) {
             const firstList = response.value[0]
             const properties = Object.keys(firstList)
@@ -2523,7 +2552,7 @@ registerTool(
 
         for (const expand of expandOptions) {
           try {
-            const response = await makeGraphRequest<any>(
+            const response = await makeGraphRequest<{ value?: Record<string, unknown>[] }>(
               `${MS_GRAPH_BASE}/me/todo/lists?$expand=${expand}&$top=1`,
               token,
             )
@@ -2536,8 +2565,8 @@ registerTool(
                 results += `No additional data returned\n`
               }
             }
-          } catch (error: any) {
-            results += `✗ $expand=${expand}: ${error.message || "Failed"}\n`
+          } catch (error) {
+            results += `✗ $expand=${expand}: ${(error instanceof Error && error.message) || "Failed"}\n`
           }
         }
         results += "\n"
@@ -2579,13 +2608,13 @@ registerTool(
 
             // Try to get extensions
             try {
-              const extResponse = await makeGraphRequest<any>(
+              const extResponse = await makeGraphRequest<unknown>(
                 `${MS_GRAPH_BASE}/me/todo/lists/${listId}/extensions`,
                 token,
               )
               results += `Extensions found: ${JSON.stringify(extResponse, null, 2)}\n`
-            } catch (error: any) {
-              results += `No extensions endpoint: ${error.message}\n`
+            } catch (error) {
+              results += `No extensions endpoint: ${error instanceof Error ? error.message : error}\n`
             }
           }
         } catch (error) {
@@ -2607,10 +2636,10 @@ registerTool(
 
         for (const endpoint of endpoints) {
           try {
-            const response = await makeGraphRequest<any>(`${MS_GRAPH_BASE}${endpoint}`, token)
+            const response = await makeGraphRequest<unknown>(`${MS_GRAPH_BASE}${endpoint}`, token)
             results += `✓ ${endpoint}: Found! Response: ${JSON.stringify(response).substring(0, 200)}...\n`
-          } catch (error: any) {
-            results += `✗ ${endpoint}: Not found (${error.message || "Failed"})\n`
+          } catch (error) {
+            results += `✗ ${endpoint}: Not found (${(error instanceof Error && error.message) || "Failed"})\n`
           }
         }
       }
