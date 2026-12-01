@@ -16,6 +16,14 @@ import {
 } from "./agenda.js"
 import { type Collection, createGraphClient, describeGraphError, MS_GRAPH_BASE } from "./graph-client.js"
 import { packageVersion } from "./load-env.js"
+import {
+  formatRecurrence,
+  type RecurrenceInput,
+  recurrenceProblem,
+  recurrenceSchema,
+  type StoredRecurrence,
+  toGraphRecurrence,
+} from "./recurrence.js"
 import { tokenManager } from "./token-manager.js"
 
 // Create server instance. Exported so src/http-server.ts can connect a second (HTTP)
@@ -189,6 +197,7 @@ interface Task {
     contentType: string
   }
   categories?: string[]
+  recurrence?: StoredRecurrence
 }
 
 interface DateTimeTimeZone {
@@ -210,6 +219,8 @@ interface TaskWriteBody {
   isReminderOn?: boolean
   status?: string
   categories?: string[]
+  /** On PATCH, `null` makes a recurring task one-off. */
+  recurrence?: RecurrenceInput | null
 }
 
 interface ChecklistItemWriteBody {
@@ -798,7 +809,7 @@ registerTool(
       .string()
       .optional()
       .describe(
-        "Comma-separated subset of the shown fields to include: status, dueDateTime, importance, categories, body (e.g., 'status,dueDateTime'). ID and title are always shown; other names are ignored.",
+        "Comma-separated subset of the shown fields to include: status, dueDateTime, importance, categories, recurrence, body (e.g., 'status,dueDateTime'). ID and title are always shown; other names are ignored.",
       ),
     orderby: z.string().optional().describe("Property to sort by (e.g., 'createdDateTime desc')"),
     top: z.number().optional().describe("Maximum number of tasks to retrieve (default: every task in the list)"),
@@ -899,6 +910,11 @@ registerTool(
           taskInfo += `\nCategories: ${task.categories.join(", ")}`
         }
 
+        // Add recurrence if available
+        if (want("recurrence") && task.recurrence) {
+          taskInfo += `\nRepeats: ${formatRecurrence(task.recurrence)}`
+        }
+
         // Add body content if available and not empty
         if (want("body") && task.body && task.body.content && task.body.content.trim() !== "") {
           const previewLength = 50
@@ -942,7 +958,7 @@ registerTool(
 registerTool(
   "write",
   "create-task",
-  "Create a new task in a specific Microsoft Todo list. A task is the main todo item that can have a title, description, due date, and other properties.",
+  "Create a new task in a specific Microsoft Todo list. A task is the main todo item that can have a title, description, due date, and other properties. Pass `recurrence` to make the task repeat (e.g. monthly bill payments, birthdays, weekly reviews).",
   {
     listId: z.string().describe("ID of the task list"),
     title: z.string().describe("Title of the task"),
@@ -957,6 +973,11 @@ registerTool(
       .optional()
       .describe("Status of the task"),
     categories: z.array(z.string()).optional().describe("Categories associated with the task"),
+    recurrence: recurrenceSchema
+      .optional()
+      .describe(
+        "Recurrence rule. Omit for a one-off task. Requires `dueDateTime` (Graph derives the first occurrence from it).",
+      ),
   },
   async ({
     listId,
@@ -969,6 +990,7 @@ registerTool(
     reminderDateTime,
     status,
     categories,
+    recurrence,
   }) => {
     try {
       const token = await getAccessToken()
@@ -1031,29 +1053,39 @@ registerTool(
         taskBody.categories = categories
       }
 
-      const response = await makeGraphRequest<Task>(
-        `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks`,
-        token,
-        "POST",
-        taskBody,
-      )
+      if (recurrence) {
+        const problem = recurrenceProblem(recurrence)
+        if (problem) {
+          return { content: [{ type: "text", text: `Recurrence not set: ${problem}` }] }
+        }
+        if (!dueDateTime) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "Cannot create a recurring task without a dueDateTime: Microsoft Graph derives the first occurrence from the due date.",
+              },
+            ],
+          }
+        }
+        taskBody.recurrence = toGraphRecurrence(recurrence, dueDateTime)
+      }
 
-      if (!response) {
+      let response: Task
+      try {
+        response = await graph.request<Task>(`${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks`, token, "POST", taskBody)
+      } catch (error) {
         return {
-          content: [
-            {
-              type: "text",
-              text: `Failed to create task in list: ${listId}`,
-            },
-          ],
+          content: [{ type: "text", text: `Failed to create task in list: ${listId}: ${describeGraphError(error)}` }],
         }
       }
 
+      const recurrenceInfo = response.recurrence ? `\nRepeats: ${formatRecurrence(response.recurrence)}` : ""
       return {
         content: [
           {
             type: "text",
-            text: `Task created successfully!\nID: ${response.id}\nTitle: ${response.title}`,
+            text: `Task created successfully!\nID: ${response.id}\nTitle: ${response.title}${recurrenceInfo}`,
           },
         ],
       }
@@ -1073,7 +1105,7 @@ registerTool(
 registerTool(
   "write",
   "update-task",
-  "Update an existing task in Microsoft Todo. Allows changing any properties of the task including title, due date, importance, etc.",
+  "Update an existing task in Microsoft Todo. Allows changing any properties of the task including title, due date, importance, and recurrence. To stop a recurring task, pass `recurrence: null`. Pass a new `recurrence` object to change or add recurrence.",
   {
     listId: z.string().describe("ID of the task list"),
     taskId: z.string().describe("ID of the task to update"),
@@ -1089,6 +1121,12 @@ registerTool(
       .optional()
       .describe("New status of the task"),
     categories: z.array(z.string()).optional().describe("New categories associated with the task"),
+    recurrence: recurrenceSchema
+      .nullable()
+      .optional()
+      .describe(
+        "New recurrence rule. Pass an object to set or change it, `null` to make the task one-off, or omit it to leave recurrence untouched.",
+      ),
   },
   async ({
     listId,
@@ -1102,6 +1140,7 @@ registerTool(
     reminderDateTime,
     status,
     categories,
+    recurrence,
   }) => {
     try {
       const token = await getAccessToken()
@@ -1183,6 +1222,48 @@ registerTool(
         taskBody.categories = categories
       }
 
+      if (recurrence === null) {
+        // Caller asked to clear any existing recurrence
+        taskBody.recurrence = null
+      } else if (recurrence !== undefined) {
+        const problem = recurrenceProblem(recurrence)
+        if (problem) {
+          return { content: [{ type: "text", text: `Recurrence not set: ${problem}` }] }
+        }
+        // Graph derives the first occurrence from the due date, and range.startDate defaults
+        // to it. Use the due date this call sets, or else the one the task already has.
+        // Clearing the due date in the same call leaves none.
+        let dueISO: string | undefined
+        if (dueDateTime !== undefined) {
+          dueISO = dueDateTime || undefined
+        } else {
+          try {
+            const existing = await graph.request<Task>(
+              `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks/${taskId}`,
+              token,
+            )
+            dueISO = existing.dueDateTime?.dateTime
+          } catch (error) {
+            return {
+              content: [
+                { type: "text", text: `Failed to read the task's current due date: ${describeGraphError(error)}` },
+              ],
+            }
+          }
+        }
+        if (!dueISO) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "Cannot set recurrence without a dueDateTime: pass dueDateTime in this update or set one on the task first.",
+              },
+            ],
+          }
+        }
+        taskBody.recurrence = toGraphRecurrence(recurrence, dueISO)
+      }
+
       // Make sure we have at least one property to update
       if (Object.keys(taskBody).length === 0) {
         return {
@@ -1195,29 +1276,31 @@ registerTool(
         }
       }
 
-      const response = await makeGraphRequest<Task>(
-        `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks/${taskId}`,
-        token,
-        "PATCH",
-        taskBody,
-      )
-
-      if (!response) {
+      let response: Task
+      try {
+        response = await graph.request<Task>(
+          `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks/${taskId}`,
+          token,
+          "PATCH",
+          taskBody,
+        )
+      } catch (error) {
         return {
           content: [
             {
               type: "text",
-              text: `Failed to update task with ID: ${taskId} in list: ${listId}`,
+              text: `Failed to update task with ID: ${taskId} in list: ${listId}: ${describeGraphError(error)}`,
             },
           ],
         }
       }
 
+      const recurrenceInfo = response.recurrence ? `\nRepeats: ${formatRecurrence(response.recurrence)}` : ""
       return {
         content: [
           {
             type: "text",
-            text: `Task updated successfully!\nID: ${response.id}\nTitle: ${response.title}`,
+            text: `Task updated successfully!\nID: ${response.id}\nTitle: ${response.title}${recurrenceInfo}`,
           },
         ],
       }
