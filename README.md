@@ -396,9 +396,9 @@ badge after each tool is the [access mode](#access-modes) it requires: 🟢 `rea
 
 - **`get-tasks`** 🟢 - Get tasks from a list with filtering, sorting, and pagination
   - Supports OData query parameters: `$filter`, `$select`, `$orderby`, `$top`, `$skip`, `$count`
-- **`create-task`** 🟡 - Create a new task with full property support
+- **`create-task`** 🟡 - Create a new task with full property support, including recurrence (daily, weekly, monthly, yearly; needs a due date)
   - Title, description, due date, start date, importance, reminders, status, categories
-- **`update-task`** 🟡 - Update any task properties
+- **`update-task`** 🟡 - Update any task properties, including adding, changing or clearing (`null`) recurrence
 - **`delete-task`** 🔴 - Delete a task and all its checklist items
 
 ### Cross-List Views
