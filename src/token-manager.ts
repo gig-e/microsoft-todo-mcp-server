@@ -44,6 +44,42 @@ export class TokenManager {
     }
   }
 
+  private renewal: { rejected: string; result: Promise<string | null> } | undefined
+
+  /**
+   * A new access token after Graph rejected `rejected` with 401. getTokens() can't do this:
+   * acquireTokenSilent hands back the cached access token until its recorded expiry, so it
+   * would return the very token Graph just refused. forceRefresh skips the cache and spends
+   * the refresh token. Concurrent calls for the same rejected token share one refresh.
+   */
+  async renewRejectedToken(rejected: string): Promise<string | null> {
+    if (this.renewal?.rejected === rejected) return this.renewal.result
+
+    const result = this.forceRefresh().finally(() => {
+      if (this.renewal?.result === result) this.renewal = undefined
+    })
+    this.renewal = { rejected, result }
+    return result
+  }
+
+  private async forceRefresh(): Promise<string | null> {
+    const accounts = await this.pca.getTokenCache().getAllAccounts()
+    const account = accounts[0]
+
+    if (!account) {
+      return null
+    }
+
+    try {
+      const result = await this.pca.acquireTokenSilent({ account, scopes, forceRefresh: true })
+      return result?.accessToken ?? null
+    } catch (error) {
+      console.error("Forced token refresh failed:", error instanceof Error ? error.message : error)
+      this.promptForReauth()
+      return null
+    }
+  }
+
   promptForReauth(): void {
     console.error(`
 =================================================================

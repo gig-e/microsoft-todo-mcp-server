@@ -16,11 +16,8 @@ import {
   mapWithConcurrency,
   matchesQuery,
 } from "./agenda.js"
+import { type Collection, createGraphClient, describeGraphError, MS_GRAPH_BASE } from "./graph-client.js"
 import { tokenManager } from "./token-manager.js"
-
-// Microsoft Graph API endpoints
-const MS_GRAPH_BASE = "https://graph.microsoft.com/v1.0"
-const USER_AGENT = "microsoft-todo-mcp-server/1.0"
 
 // Create server instance. Exported so src/http-server.ts can connect a second (HTTP)
 // transport to the same instance without duplicating tool registration.
@@ -62,110 +59,28 @@ function registerTool<Args extends ZodRawShape>(
   server.tool(name, description, paramsSchema, cb)
 }
 
-// Graph throttles bursts with 429 and sheds load with 503, asking callers to honour
-// Retry-After. Querying every list at once (search-tasks, get-agenda) hits this routinely,
-// and an unretried throttle looks like an empty list rather than an error.
-const MAX_THROTTLE_RETRIES = 3
-const MAX_RETRY_DELAY_MS = 10_000
+const graph = createGraphClient({
+  renewToken: (rejected) => tokenManager.renewRejectedToken(rejected),
+})
 
-function isThrottled(status: number): boolean {
-  return status === 429 || status === 503
-}
-
-function retryDelayMs(response: Response, attempt: number): number {
-  const retryAfter = Number(response.headers.get("Retry-After"))
-  // Fall back to exponential backoff when the header is absent or non-numeric (it may
-  // also be an HTTP date, which we don't try to parse).
-  const suggested = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2 ** attempt * 500
-  return Math.min(suggested, MAX_RETRY_DELAY_MS)
-}
-
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-// Helper function for making Microsoft Graph API requests
+// One Graph request, or null with the failure logged. For tools that only say a call
+// failed; tools that should say why call graph.request and catch GraphRequestError.
 async function makeGraphRequest<T>(url: string, token: string, method = "GET", body?: unknown): Promise<T | null> {
-  const headers = {
-    "User-Agent": USER_AGENT,
-    Accept: "application/json",
-    Authorization: `Bearer ${token}`,
-    "Content-Type": "application/json",
-  }
-
   try {
-    const options: RequestInit = {
-      method,
-      headers,
-    }
-
-    if (body && (method === "POST" || method === "PATCH")) {
-      options.body = JSON.stringify(body)
-    }
-
-    console.error(`Making request to: ${url}`)
-    console.error(
-      `Request options: ${JSON.stringify({
-        method,
-        headers: {
-          ...headers,
-          Authorization: "Bearer [REDACTED]",
-        },
-      })}`,
-    )
-
-    let response = await fetch(url, options)
-
-    // If we get a 401, try to refresh the token and retry once
-    if (response.status === 401) {
-      console.error("Got 401, attempting token refresh...")
-      const newToken = await getAccessToken() // This will trigger refresh
-      if (newToken && newToken !== token) {
-        // Retry with new token
-        headers.Authorization = `Bearer ${newToken}`
-        response = await fetch(url, { ...options, headers })
-      }
-    }
-
-    for (let attempt = 0; isThrottled(response.status) && attempt < MAX_THROTTLE_RETRIES; attempt++) {
-      const wait = retryDelayMs(response, attempt)
-      console.error(`Throttled with ${response.status}; retrying in ${wait}ms (attempt ${attempt + 1})`)
-      await delay(wait)
-      response = await fetch(url, { ...options, headers })
-    }
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      console.error(`HTTP error! status: ${response.status}, body: ${errorText}`)
-
-      // Check for the specific MailboxNotEnabledForRESTAPI error
-      if (errorText.includes("MailboxNotEnabledForRESTAPI")) {
-        console.error(`
-=================================================================
-ERROR: MailboxNotEnabledForRESTAPI
-
-The Microsoft To Do API is not available for personal Microsoft accounts 
-(outlook.com, hotmail.com, live.com, etc.) through the Graph API.
-
-This is a limitation of the Microsoft Graph API, not an authentication issue.
-Microsoft only allows To Do API access for Microsoft 365 business accounts.
-
-You can still use Microsoft To Do through the web interface or mobile apps,
-but API access is restricted for personal accounts.
-=================================================================
-        `)
-
-        throw new Error(
-          "Microsoft To Do API is not available for personal Microsoft accounts. See console for details.",
-        )
-      }
-
-      throw new Error(`HTTP error! status: ${response.status}, body: ${errorText}`)
-    }
-
-    const data = await response.json()
-    console.error(`Response received: ${JSON.stringify(data).substring(0, 200)}...`)
-    return data as T
+    return await graph.request<T>(url, token, method, body)
   } catch (error) {
-    console.error("Error making Graph API request:", error)
+    console.error("Error making Graph API request:", describeGraphError(error))
+    return null
+  }
+}
+
+// Every item of a paged collection (following @odata.nextLink), or null with the failure
+// logged. A failed page fails the whole call rather than returning a truncated list.
+async function makeGraphRequestAll<T>(url: string, token: string, limit?: number): Promise<Collection<T> | null> {
+  try {
+    return await graph.requestAll<T>(url, token, limit)
+  } catch (error) {
+    console.error("Error making Graph API request:", describeGraphError(error))
     return null
   }
 }
@@ -439,7 +354,7 @@ registerTool(
         }
       }
 
-      const response = await makeGraphRequest<{ value: TaskList[] }>(`${MS_GRAPH_BASE}/me/todo/lists`, token)
+      const response = await makeGraphRequestAll<TaskList>(`${MS_GRAPH_BASE}/me/todo/lists`, token)
 
       if (!response) {
         return {
@@ -531,7 +446,7 @@ registerTool(
         }
       }
 
-      const response = await makeGraphRequest<{ value: TaskList[] }>(`${MS_GRAPH_BASE}/me/todo/lists`, token)
+      const response = await makeGraphRequestAll<TaskList>(`${MS_GRAPH_BASE}/me/todo/lists`, token)
 
       if (!response) {
         return {
@@ -914,10 +829,10 @@ registerTool(
       const url = `${MS_GRAPH_BASE}/me/todo/lists/${listId}`
       console.error(`Deleting task list: ${url}`)
 
-      // The DELETE method doesn't return a response body, so we expect null
-      await makeGraphRequest<null>(url, token, "DELETE")
+      // Throws if Graph refuses the delete, so the success message below is only reached
+      // on a 2xx (204 No Content). The catch reports Graph's reason.
+      await graph.request<void>(url, token, "DELETE")
 
-      // If we get here, the delete was successful (204 No Content)
       return {
         content: [
           {
@@ -931,7 +846,7 @@ registerTool(
         content: [
           {
             type: "text",
-            text: `Error deleting task list: ${error}`,
+            text: `Error deleting task list: ${describeGraphError(error)}`,
           },
         ],
       }
@@ -946,9 +861,14 @@ registerTool(
   {
     listId: z.string().describe("ID of the task list"),
     filter: z.string().optional().describe("OData $filter query (e.g., 'status eq \\'completed\\'')"),
-    select: z.string().optional().describe("Comma-separated list of properties to include (e.g., 'id,title,status')"),
+    select: z
+      .string()
+      .optional()
+      .describe(
+        "Comma-separated subset of the shown fields to include: status, dueDateTime, importance, categories, body (e.g., 'status,dueDateTime'). ID and title are always shown; other names are ignored.",
+      ),
     orderby: z.string().optional().describe("Property to sort by (e.g., 'createdDateTime desc')"),
-    top: z.number().optional().describe("Maximum number of tasks to retrieve"),
+    top: z.number().optional().describe("Maximum number of tasks to retrieve (default: every task in the list)"),
     skip: z.number().optional().describe("Number of tasks to skip"),
     count: z.boolean().optional().describe("Whether to include a count of tasks"),
   },
@@ -970,7 +890,8 @@ registerTool(
       const queryParams = new URLSearchParams()
 
       if (filter) queryParams.append("$filter", filter)
-      if (select) queryParams.append("$select", select)
+      // Deliberately not forwarded as $select: the tasks endpoint answers any $select with
+      // HTTP 400. The fields are filtered below instead.
       if (orderby) queryParams.append("$orderby", orderby)
       if (top !== undefined) queryParams.append("$top", top.toString())
       if (skip !== undefined) queryParams.append("$skip", skip.toString())
@@ -980,22 +901,34 @@ registerTool(
       const queryString = queryParams.toString()
       const url = `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks${queryString ? "?" + queryString : ""}`
 
-      console.error(`Making request to: ${url}`)
-
-      const response = await makeGraphRequest<{ value: Task[]; "@odata.count"?: number }>(url, token)
-
-      if (!response) {
+      // Follows @odata.nextLink: Graph pages the tasks (50 at a time today) whether or not
+      // $top is set, so a single request silently dropped everything past the first page.
+      // `top` stays a limit on the total.
+      let response: Collection<Task>
+      try {
+        response = await graph.requestAll<Task>(url, token, top)
+      } catch (error) {
         return {
           content: [
             {
               type: "text",
-              text: `Failed to retrieve tasks for list: ${listId}`,
+              text: `Failed to retrieve tasks for list: ${listId}: ${describeGraphError(error)}`,
             },
           ],
         }
       }
 
-      const tasks = response.value || []
+      const wanted = select
+        ? new Set(
+            select
+              .split(",")
+              .map((field) => field.trim().toLowerCase())
+              .filter((field) => field !== ""),
+          )
+        : undefined
+      const want = (field: string) => !wanted || wanted.has(field.toLowerCase())
+
+      const tasks = response.value
       if (tasks.length === 0) {
         return {
           content: [
@@ -1013,28 +946,28 @@ registerTool(
         let taskInfo = `ID: ${task.id}\nTitle: ${task.title}`
 
         // Add status if available
-        if (task.status) {
+        if (want("status") && task.status) {
           const status = task.status === "completed" ? "✓" : "○"
           taskInfo = `${status} ${taskInfo}`
         }
 
         // Add due date if available
-        if (task.dueDateTime) {
+        if (want("dueDateTime") && task.dueDateTime) {
           taskInfo += `\nDue: ${new Date(task.dueDateTime.dateTime).toLocaleDateString()}`
         }
 
         // Add importance if available
-        if (task.importance) {
+        if (want("importance") && task.importance) {
           taskInfo += `\nImportance: ${task.importance}`
         }
 
         // Add categories if available
-        if (task.categories && task.categories.length > 0) {
+        if (want("categories") && task.categories && task.categories.length > 0) {
           taskInfo += `\nCategories: ${task.categories.join(", ")}`
         }
 
         // Add body content if available and not empty
-        if (task.body && task.body.content && task.body.content.trim() !== "") {
+        if (want("body") && task.body && task.body.content && task.body.content.trim() !== "") {
           const previewLength = 50
           const contentPreview =
             task.body.content.length > previewLength
@@ -1048,8 +981,8 @@ registerTool(
 
       // Add count information if requested and available
       let countInfo = ""
-      if (count && response["@odata.count"] !== undefined) {
-        countInfo = `Total count: ${response["@odata.count"]}\n\n`
+      if (count && response.count !== undefined) {
+        countInfo = `Total count: ${response.count}\n\n`
       }
 
       return {
@@ -1394,10 +1327,10 @@ registerTool(
       const url = `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks/${taskId}`
       console.error(`Deleting task: ${url}`)
 
-      // The DELETE method doesn't return a response body, so we expect null
-      await makeGraphRequest<null>(url, token, "DELETE")
+      // Throws if Graph refuses the delete, so the success message below is only reached
+      // on a 2xx (204 No Content). The catch reports Graph's reason.
+      await graph.request<void>(url, token, "DELETE")
 
-      // If we get here, the delete was successful (204 No Content)
       return {
         content: [
           {
@@ -1411,7 +1344,7 @@ registerTool(
         content: [
           {
             type: "text",
-            text: `Error deleting task: ${error}`,
+            text: `Error deleting task: ${describeGraphError(error)}`,
           },
         ],
       }
@@ -1450,7 +1383,7 @@ registerTool(
       const taskTitle = taskResponse ? taskResponse.title : "Unknown Task"
 
       // Fetch the checklist items
-      const response = await makeGraphRequest<{ value: ChecklistItem[] }>(
+      const response = await makeGraphRequestAll<ChecklistItem>(
         `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks/${taskId}/checklistItems`,
         token,
       )
@@ -1702,10 +1635,10 @@ registerTool(
       const url = `${MS_GRAPH_BASE}/me/todo/lists/${listId}/tasks/${taskId}/checklistItems/${checklistItemId}`
       console.error(`Deleting checklist item: ${url}`)
 
-      // The DELETE method doesn't return a response body, so we expect null
-      await makeGraphRequest<null>(url, token, "DELETE")
+      // Throws if Graph refuses the delete, so the success message below is only reached
+      // on a 2xx (204 No Content). The catch reports Graph's reason.
+      await graph.request<void>(url, token, "DELETE")
 
-      // If we get here, the delete was successful (204 No Content)
       return {
         content: [
           {
@@ -1719,7 +1652,7 @@ registerTool(
         content: [
           {
             type: "text",
-            text: `Error deleting checklist item: ${error}`,
+            text: `Error deleting checklist item: ${describeGraphError(error)}`,
           },
         ],
       }
@@ -1778,7 +1711,7 @@ interface CollectedTasks {
 }
 
 async function collectTasksAcrossLists(token: string, listSelectors?: string[]): Promise<CollectedTasks | null> {
-  const listsResponse = await makeGraphRequest<{ value: TaskList[] }>(`${MS_GRAPH_BASE}/me/todo/lists`, token)
+  const listsResponse = await makeGraphRequestAll<TaskList>(`${MS_GRAPH_BASE}/me/todo/lists`, token)
   if (!listsResponse?.value) return null
 
   const lists = selectLists(listsResponse.value, listSelectors)
@@ -2064,7 +1997,7 @@ registerTool(
         }
       }
 
-      const response = await makeGraphRequest<{ value: PlannerTask[] }>(`${MS_GRAPH_BASE}/me/planner/tasks`, token)
+      const response = await makeGraphRequestAll<PlannerTask>(`${MS_GRAPH_BASE}/me/planner/tasks`, token)
 
       if (!response) {
         return {
@@ -2378,7 +2311,7 @@ registerTool(
       cutoffDate.setDate(cutoffDate.getDate() - olderThanDays)
 
       // Get all completed tasks from source list
-      const tasksResponse = await makeGraphRequest<{ value: Task[] }>(
+      const tasksResponse = await makeGraphRequestAll<Task>(
         `${MS_GRAPH_BASE}/me/todo/lists/${sourceListId}/tasks?$filter=status eq 'completed'`,
         token,
       )
@@ -2430,35 +2363,38 @@ registerTool(
       // Actually archive the tasks
       let successCount = 0
       const failedTasks: string[] = []
+      // Copied to the target list but still in the source list, so they now exist twice.
+      const copiedNotRemoved: string[] = []
 
       for (const task of tasksToArchive) {
-        try {
-          // Create task in target list
-          const createResponse = await makeGraphRequest(
-            `${MS_GRAPH_BASE}/me/todo/lists/${targetListId}/tasks`,
-            token,
-            "POST",
-            {
-              title: task.title,
-              status: "completed",
-              body: task.body,
-              importance: task.importance,
-              completedDateTime: task.completedDateTime,
-              dueDateTime: task.dueDateTime,
-              reminderDateTime: task.reminderDateTime,
-              categories: task.categories,
-            },
-          )
+        // Create task in target list
+        const createResponse = await makeGraphRequest(
+          `${MS_GRAPH_BASE}/me/todo/lists/${targetListId}/tasks`,
+          token,
+          "POST",
+          {
+            title: task.title,
+            status: "completed",
+            body: task.body,
+            importance: task.importance,
+            completedDateTime: task.completedDateTime,
+            dueDateTime: task.dueDateTime,
+            reminderDateTime: task.reminderDateTime,
+            categories: task.categories,
+          },
+        )
 
-          if (createResponse) {
-            // Delete from source list
-            await makeGraphRequest(`${MS_GRAPH_BASE}/me/todo/lists/${sourceListId}/tasks/${task.id}`, token, "DELETE")
-            successCount++
-          } else {
-            failedTasks.push(task.title)
-          }
-        } catch (error) {
+        if (!createResponse) {
           failedTasks.push(task.title)
+          continue
+        }
+
+        // Delete from source list. Only counts as archived once Graph confirms the delete.
+        try {
+          await graph.request<void>(`${MS_GRAPH_BASE}/me/todo/lists/${sourceListId}/tasks/${task.id}`, token, "DELETE")
+          successCount++
+        } catch (error) {
+          copiedNotRemoved.push(`${task.title} (${describeGraphError(error)})`)
         }
       }
 
@@ -2470,6 +2406,13 @@ registerTool(
         result += `\n⚠️ Failed to archive ${failedTasks.length} tasks:\n`
         failedTasks.forEach((title) => {
           result += `- ${title}\n`
+        })
+      }
+
+      if (copiedNotRemoved.length > 0) {
+        result += `\n⚠️ Copied to the archive list but could not be removed from the source list (now in both):\n`
+        copiedNotRemoved.forEach((entry) => {
+          result += `- ${entry}\n`
         })
       }
 
