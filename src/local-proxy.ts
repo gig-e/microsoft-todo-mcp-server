@@ -64,10 +64,27 @@ async function forward(line: string): Promise<void> {
   }
 }
 
+function forwardAndLog(line: string): Promise<void> {
+  return forward(line).catch((error) => {
+    console.error("Proxy error:", error instanceof Error ? error.message : error)
+  })
+}
+
+// The first message (the client's `initialize`) is what gets the Mcp-Session-Id back. A
+// client may send `notifications/initialized` and its first requests before that response
+// arrives; forwarded immediately, they'd go out without the header and the server rejects
+// them with 400. So hold every later message until the first exchange settles, success or
+// not. Once it has, `initialized.then(...)` runs right away, so later requests still go out
+// concurrently: a slow tool call doesn't block the ones behind it. Fully serializing would
+// fix the race too, but would also hold up a `notifications/cancelled` for that slow call.
+let initialized: Promise<void> | undefined
+
 const rl = createInterface({ input: process.stdin })
 rl.on("line", (line) => {
   if (!line.trim()) return
-  forward(line).catch((error) => {
-    console.error("Proxy error:", error instanceof Error ? error.message : error)
-  })
+  if (!initialized) {
+    initialized = forwardAndLog(line)
+    return
+  }
+  void initialized.then(() => forwardAndLog(line))
 })
