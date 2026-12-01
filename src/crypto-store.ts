@@ -1,7 +1,8 @@
 // src/crypto-store.ts
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "crypto"
-import { existsSync, readFileSync, writeFileSync } from "fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs"
 import machineIdModule from "node-machine-id"
+import { dirname } from "path"
 
 const { machineIdSync } = machineIdModule
 
@@ -75,5 +76,7 @@ export function readEncryptedFile(path: string, keyMaterial: string): string | n
 }
 
 export function writeEncryptedFile(path: string, content: string, keyMaterial: string): void {
+  // The folder is made here, on first write, rather than at startup: see getCacheFilePath.
+  mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, encrypt(content, keyMaterial))
 }

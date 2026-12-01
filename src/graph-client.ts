@@ -20,14 +20,12 @@ const MAILBOX_NOT_ENABLED_BANNER = `
 =================================================================
 ERROR: MailboxNotEnabledForRESTAPI
 
-The Microsoft To Do API is not available for personal Microsoft accounts
-(outlook.com, hotmail.com, live.com, etc.) through the Graph API.
+Microsoft has not enabled the To Do API for this account's mailbox. It is a
+Microsoft-side setting, not a problem with your sign-in or this server. To Do
+itself still works on the web and in the apps.
 
-This is a limitation of the Microsoft Graph API, not an authentication issue.
-Microsoft only allows To Do API access for Microsoft 365 business accounts.
-
-You can still use Microsoft To Do through the web interface or mobile apps,
-but API access is restricted for personal accounts.
+Personal accounts (outlook.com, live.com and so on) normally do have API
+access; this error means this particular mailbox does not.
 =================================================================
 `
 

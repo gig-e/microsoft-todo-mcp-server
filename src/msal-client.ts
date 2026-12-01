@@ -17,11 +17,25 @@ export const scopes = [
   "User.Read",
 ]
 
+/**
+ * The user's home directory, or `fallback` when there is none. os.homedir() throws when
+ * HOME is unset and the user has no passwd entry, as in some containers. This runs while
+ * modules load, so a throw here would stop the server before it answered anything.
+ */
+export function homeOr(home: () => string, fallback: string): string {
+  try {
+    return home()
+  } catch {
+    return fallback
+  }
+}
+
 /** The per-user config directory path, without touching the filesystem. */
 export function getConfigDirPath(): string {
+  const home = homeOr(homedir, process.cwd())
   return process.platform === "win32"
-    ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "microsoft-todo-mcp")
-    : join(homedir(), ".config", "microsoft-todo-mcp")
+    ? join(process.env.APPDATA || join(home, "AppData", "Roaming"), "microsoft-todo-mcp")
+    : join(home, ".config", "microsoft-todo-mcp")
 }
 
 /** As above, but creates the directory — use this before writing into it. */
@@ -35,8 +49,13 @@ export function getConfigDir(): string {
   return configDir
 }
 
+/**
+ * Where the encrypted token cache lives. Only a path: the folder is made when the cache is
+ * first written (writeEncryptedFile), not here, because this runs while the server starts
+ * and a folder that can't be made (a read-only home, say) used to stop it from starting.
+ */
 export function getCacheFilePath(): string {
-  return process.env.MSTODO_TOKEN_FILE || join(getConfigDir(), "token-cache.bin")
+  return process.env.MSTODO_TOKEN_FILE || join(getConfigDirPath(), "token-cache.bin")
 }
 
 function createCachePlugin(store: TokenStore): ICachePlugin {

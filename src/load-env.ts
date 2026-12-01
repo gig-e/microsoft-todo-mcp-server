@@ -5,6 +5,7 @@
 // process.cwd()) can't be relied on. Resolve `.env` against locations we actually know
 // instead, so CLIENT_ID/TENANT_ID load regardless of who launched us.
 import dotenv from "dotenv"
+import { readFileSync } from "fs"
 import { dirname, join } from "path"
 import { fileURLToPath } from "url"
 
@@ -22,6 +23,16 @@ export const packageEnvPath = join(packageRoot, ".env")
  * node_modules and is wiped on every upgrade.
  */
 export const userEnvPath = join(getConfigDirPath(), ".env")
+
+/** This package's version from its package.json, or "unknown" if it can't be read. */
+export function packageVersion(root = packageRoot): string {
+  try {
+    const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: unknown }
+    return typeof version === "string" ? version : "unknown"
+  } catch {
+    return "unknown"
+  }
+}
 
 // Package root wins: dotenv never overwrites an already-set variable, and a checkout's
 // own .env should beat a stale user-level one. Real environment variables (e.g. the MCP

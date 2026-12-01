@@ -137,9 +137,11 @@ TENANT_ID=${tenantId}
 }
 
 async function updateClaudeConfig(accessMode: AccessMode) {
+  // This install's own cli.js, run by the Node running setup. `npx microsoft-todo-mcp-server`
+  // would fetch the npm package of that name, which is upstream's build, not this one.
   const serverEntry = {
-    command: "npx",
-    args: ["microsoft-todo-mcp-server"],
+    command: process.execPath,
+    args: [join(installDir, "cli.js")],
     // No tokens here — the server reads its own encrypted, per-machine store.
     env: { MSTODO_ACCESS_MODE: accessMode },
   }

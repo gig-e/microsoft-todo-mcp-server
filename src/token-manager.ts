@@ -6,19 +6,38 @@ import { createPublicClientApplication, scopes } from "./msal-client.js"
 interface TokenData {
   accessToken: string
   expiresAt: number
+  /** The signed-in account's user name, when MSAL knows it. */
+  username?: string
 }
 
 export class TokenManager {
-  private pca: PublicClientApplication
+  private client: PublicClientApplication | undefined
 
-  constructor() {
-    this.pca = createPublicClientApplication()
+  // The MSAL client is built on first use, not when this module loads. Building it needs
+  // CLIENT_ID, and a missing one used to throw during startup, so the server died before
+  // the MCP handshake and auth-status never got the chance to say what was wrong.
+  private get pca(): PublicClientApplication {
+    this.client ??= createPublicClientApplication()
+    return this.client
+  }
+
+  /** Why the server can't sign in at all, or undefined if it is configured. */
+  configurationProblem(): string | undefined {
+    return process.env.CLIENT_ID
+      ? undefined
+      : "CLIENT_ID is not set. Add it to the .env file (run 'pnpm run setup' or 'mstodo-setup'), then restart the MCP client."
   }
 
   // Acquires a token silently against MSAL's own encrypted cache. As a public client,
   // MSAL refreshes using its internally-cached refresh token — we never see or store
   // a raw refresh token ourselves.
   async getTokens(): Promise<TokenData | null> {
+    const problem = this.configurationProblem()
+    if (problem) {
+      console.error(problem)
+      return null
+    }
+
     const accounts = await this.pca.getTokenCache().getAllAccounts()
     const account = accounts[0]
 
@@ -36,6 +55,7 @@ export class TokenManager {
       return {
         accessToken: result.accessToken,
         expiresAt: result.expiresOn ? result.expiresOn.getTime() : Date.now() + 3600 * 1000,
+        username: result.account?.username || account.username || undefined,
       }
     } catch (error) {
       console.error("Silent token acquisition failed:", error instanceof Error ? error.message : error)
@@ -63,6 +83,8 @@ export class TokenManager {
   }
 
   private async forceRefresh(): Promise<string | null> {
+    if (this.configurationProblem()) return null
+
     const accounts = await this.pca.getTokenCache().getAllAccounts()
     const account = accounts[0]
 
