@@ -1,5 +1,3 @@
-import "./load-env.js"
-
 import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z, type ZodRawShape } from "zod"
@@ -17,13 +15,14 @@ import {
   matchesQuery,
 } from "./agenda.js"
 import { type Collection, createGraphClient, describeGraphError, MS_GRAPH_BASE } from "./graph-client.js"
+import { packageVersion } from "./load-env.js"
 import { tokenManager } from "./token-manager.js"
 
 // Create server instance. Exported so src/http-server.ts can connect a second (HTTP)
 // transport to the same instance without duplicating tool registration.
 export const server = new McpServer({
   name: "mstodo",
-  version: "1.0.0",
+  version: packageVersion(),
 })
 
 // A bad MSTODO_ACCESS_MODE is fatal by design — see access-mode.ts. Exit with just the
@@ -106,61 +105,6 @@ async function getAccessToken(): Promise<string | null> {
   }
 }
 
-// Function to check if the account is a personal Microsoft account
-export async function isPersonalMicrosoftAccount(): Promise<boolean> {
-  try {
-    const token = await getAccessToken()
-    if (!token) return false
-
-    // Make a request to get user info
-    const url = `${MS_GRAPH_BASE}/me`
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json",
-      },
-    })
-
-    if (!response.ok) {
-      console.error(`Error getting user info: ${response.status}`)
-      return false
-    }
-
-    const userData = await response.json()
-    const email = userData.mail || userData.userPrincipalName || ""
-
-    // Check if the email domain indicates a personal account
-    const personalDomains = ["outlook.com", "hotmail.com", "live.com", "msn.com", "passport.com"]
-    const domain = email.split("@")[1]?.toLowerCase()
-
-    if (domain && personalDomains.some((d) => domain.includes(d))) {
-      console.error(`
-=================================================================
-WARNING: Personal Microsoft Account Detected
-
-Your Microsoft account (${email}) appears to be a personal account.
-Microsoft To Do API access is typically not available for personal accounts
-through the Microsoft Graph API, only for Microsoft 365 business accounts.
-
-You may encounter the "MailboxNotEnabledForRESTAPI" error when trying to
-access To Do lists or tasks. This is a limitation of the Microsoft Graph API,
-not an issue with your authentication or this application.
-
-You can still use Microsoft To Do through the web interface or mobile apps,
-but API access is restricted for personal accounts.
-=================================================================
-      `)
-      return true
-    }
-
-    return false
-  } catch (error) {
-    console.error("Error checking account type:", error)
-    return false
-  }
-}
-
 // Server tool to check authentication status
 registerTool(
   "read",
@@ -168,6 +112,23 @@ registerTool(
   "Check if you're authenticated with Microsoft Graph API. Shows current token status and expiration time, and indicates if the token needs to be refreshed.",
   {},
   async () => {
+    // Surface the access mode here too: if a tool the user expects is missing from the
+    // list, this is where they'll look to find out why.
+    let modeMessage = `
+
+Access mode: ${describeAccessMode(accessMode)}.`
+    if (withheldTools.length > 0) {
+      modeMessage += `
+Withheld by this mode (${withheldTools.length}): ${withheldTools.join(", ")}.`
+      modeMessage += `
+Set MSTODO_ACCESS_MODE=full in the MCP server config to enable them.`
+    }
+
+    const problem = tokenManager.configurationProblem()
+    if (problem) {
+      return { content: [{ type: "text", text: `Not configured. ${problem}${modeMessage}` }] }
+    }
+
     const tokens = await tokenManager.getTokens()
 
     if (!tokens) {
@@ -175,7 +136,7 @@ registerTool(
         content: [
           {
             type: "text",
-            text: "Not authenticated. Please run 'npx microsoft-todo-mcp-server setup' to authenticate with Microsoft.",
+            text: `Not authenticated. Run 'pnpm run auth' in the server's folder (or 'mstodo-auth' for a global install) to sign in with Microsoft, then restart the MCP client.${modeMessage}`,
           },
         ],
       }
@@ -183,45 +144,17 @@ registerTool(
 
     const isExpired = Date.now() > tokens.expiresAt
     const expiryTime = new Date(tokens.expiresAt).toLocaleString()
+    const who = tokens.username ? ` as ${tokens.username}` : ""
 
-    // Surface the access mode here too: if a tool the user expects is missing from the
-    // list, this is where they'll look to find out why.
-    let modeMessage = `\n\nAccess mode: ${describeAccessMode(accessMode)}.`
-    if (withheldTools.length > 0) {
-      modeMessage += `\nWithheld by this mode (${withheldTools.length}): ${withheldTools.join(", ")}.`
-      modeMessage += `\nSet MSTODO_ACCESS_MODE=full in the MCP server config to enable them.`
-    }
-
-    // Check if it's a personal account
-    const isPersonal = await isPersonalMicrosoftAccount()
-    let accountMessage = ""
-
-    if (isPersonal) {
-      accountMessage =
-        "\n\n⚠️ WARNING: You are using a personal Microsoft account. " +
-        "Microsoft To Do API access is typically not available for personal accounts " +
-        "through the Microsoft Graph API. You may encounter 'MailboxNotEnabledForRESTAPI' errors. " +
-        "This is a Microsoft limitation, not an authentication issue."
-    }
-
-    if (isExpired) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Authentication expired at ${expiryTime}. Will attempt to refresh when you call any API.${accountMessage}${modeMessage}`,
-          },
-        ],
-      }
-    } else {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Authenticated. Token expires at ${expiryTime}.${accountMessage}${modeMessage}`,
-          },
-        ],
-      }
+    return {
+      content: [
+        {
+          type: "text",
+          text: isExpired
+            ? `Authenticated${who}. The access token expired at ${expiryTime}; it is renewed on the next API call.${modeMessage}`
+            : `Authenticated${who}. Token expires at ${expiryTime}.${modeMessage}`,
+        },
+      ],
     }
   },
 )
@@ -2618,9 +2551,6 @@ export async function startServer(): Promise<void> {
     if (withheldTools.length > 0) {
       console.error(`Withheld ${withheldTools.length} tool(s): ${withheldTools.join(", ")}`)
     }
-
-    // Check if using a personal Microsoft account and show warning if needed
-    await isPersonalMicrosoftAccount()
 
     // Start the server
     const transport = new StdioServerTransport()

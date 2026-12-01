@@ -470,14 +470,12 @@ the same `Tasks.Read`/`Tasks.ReadWrite` scopes already granted; no extra consent
 
 ### Personal Microsoft Accounts
 
-- **MailboxNotEnabledForRESTAPI Error**: Personal Microsoft accounts (outlook.com, hotmail.com, live.com) have limited access to the To Do API through Microsoft Graph
-- This is a Microsoft service limitation, not an issue with this application
-- Work/school accounts have full API access
+- Personal accounts (outlook.com, hotmail.com, live.com) normally have To Do API access, provided the app registration's sign-in audience and `TENANT_ID` allow them (`common` or `consumers`).
+- **MailboxNotEnabledForRESTAPI Error**: Microsoft has not enabled the To Do API for that particular mailbox. It is a Microsoft-side setting, not a sign-in problem or a bug in this server.
 
 ### API Limitations
 
 - Rate limits apply according to Microsoft's policies
-- Some features may be unavailable for personal accounts
 - Shared lists have limited functionality
 
 ## Troubleshooting

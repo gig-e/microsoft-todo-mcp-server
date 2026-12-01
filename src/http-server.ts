@@ -12,7 +12,7 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 
 import { describeAccessMode } from "./access-mode.js"
-import { accessMode, isPersonalMicrosoftAccount, server, withheldTools } from "./todo-index.js"
+import { accessMode, server, withheldTools } from "./todo-index.js"
 
 const PORT = Number(process.env.PORT) || 8080
 const BEARER_TOKEN = process.env.MSTODO_BEARER_TOKEN
@@ -81,8 +81,6 @@ async function main() {
   if (withheldTools.length > 0) {
     console.error(`Withheld ${withheldTools.length} tool(s): ${withheldTools.join(", ")}`)
   }
-
-  await isPersonalMicrosoftAccount()
 
   const httpServer = createHttpServer((req: IncomingMessage, res: ServerResponse) => {
     // Dedicated, unauthenticated health endpoint for Container Apps' startup/liveness

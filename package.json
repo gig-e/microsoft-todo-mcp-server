@@ -32,8 +32,7 @@
     "typecheck": "ts-builds typecheck",
     "test": "ts-builds test",
     "test:watch": "ts-builds test:watch",
-    "prepublishOnly": "pnpm validate",
-    "postinstall": "echo 'Run: npx microsoft-todo-mcp-server setup' to configure"
+    "prepublishOnly": "pnpm validate"
   },
   "repository": {
     "type": "git",
@@ -58,6 +57,9 @@
     "tsdown": "^0.22.2"
   },
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "bin": {
     "microsoft-todo-mcp-server": "./dist/cli.js",
     "mstodo": "./dist/cli.js",
