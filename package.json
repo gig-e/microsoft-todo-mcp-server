@@ -15,6 +15,7 @@
   },
   "scripts": {
     "validate": "ts-builds validate",
+    "ci": "ts-builds format:check && ts-builds lint:check && ts-builds typecheck && ts-builds test && ts-builds build",
     "build": "ts-builds build",
     "build:watch": "ts-builds build:watch",
     "dev": "ts-builds build && node dist/cli.js",

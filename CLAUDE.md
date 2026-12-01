@@ -11,6 +11,7 @@ pnpm install         # Install dependencies (pnpm 11)
 pnpm run build       # Build with ts-builds (tsdown) to dist/ directory
 pnpm run dev         # Build and run CLI in one command
 pnpm run validate    # Full chain: format, lint, typecheck, test, build
+pnpm run ci          # Same chain, check-only (no fixes); what CI runs
 ```
 
 Build tooling is provided by **ts-builds** (3.x); package scripts delegate to the
