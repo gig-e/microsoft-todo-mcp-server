@@ -35,10 +35,10 @@ jobs:
       - name: Check dist files exist
         run: |
           ls -la dist/
-          test -f dist/todo-index.js
-          test -f dist/cli.js
-          test -f dist/auth-server.js
-          test -f dist/create-mcp-config.js
+          # One per tsdown.config.ts entry
+          for entry in todo-index cli create-mcp-config auth-server setup token-manager http-server seed-cloud-token local-proxy; do
+            test -f "dist/$entry.js" || { echo "missing dist/$entry.js"; exit 1; }
+          done
 
   format-check:
     runs-on: ubuntu-latest
