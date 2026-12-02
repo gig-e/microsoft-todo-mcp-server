@@ -44,3 +44,7 @@ token-cache.bin
 # vitest 5 reporter output and the ts-builds lint report
 .vitest/
 .ts-builds/
+
+# Claude Code: .claude/settings.json is shared; personal settings and local skills stay out
+.claude/settings.local.json
+.claude/skills/
