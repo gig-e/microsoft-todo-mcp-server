@@ -37,7 +37,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jordanburke/microsoft-todo-mcp-server.git"
+    "url": "git+https://github.com/gig-e/microsoft-todo-mcp-server.git"
   },
   "keywords": [
     "mcp",
@@ -48,10 +48,7 @@
   ],
   "author": "Jordan Burke <jordan.burke@gmail.com>",
   "license": "MIT",
-  "bugs": {
-    "url": "https://github.com/jordanburke/microsoft-todo-mcp-server/issues"
-  },
-  "homepage": "https://github.com/jordanburke/microsoft-todo-mcp-server#readme",
+  "homepage": "https://github.com/gig-e/microsoft-todo-mcp-server#readme",
   "devDependencies": {
     "@types/node": "^22.20.5",
     "ts-builds": "^4.7.0",
