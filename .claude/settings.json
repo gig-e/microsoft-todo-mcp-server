@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:github.com)",
+      "Bash(node --version)",
+      "Bash(node dist/cli.js)",
+      "Bash(node dist/auth-server.js)",
+      "Bash(node dist/create-mcp-config.js *)"
+    ]
+  }
+}
