@@ -1,7 +1,6 @@
 # Microsoft To Do MCP
 
 [![CI](https://github.com/gig-e/microsoft-todo-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/gig-e/microsoft-todo-mcp-server/actions/workflows/ci.yml)
-[![npm version](https://badge.fury.io/js/microsoft-todo-mcp-server.svg)](https://www.npmjs.com/package/microsoft-todo-mcp-server)
 
 A Model Context Protocol (MCP) server that enables AI assistants like Claude and Cursor to interact with Microsoft To Do via the Microsoft Graph API. This service provides comprehensive task management capabilities through a secure OAuth 2.0 authentication flow.
 
@@ -18,27 +17,42 @@ A Model Context Protocol (MCP) server that enables AI assistants like Claude and
 
 ## Prerequisites
 
-- Node.js 22.13 or higher
+- Node.js 22.18 or higher
 - pnpm package manager
 - A Microsoft account (personal, work, or school)
 - Azure App Registration (see setup below)
 
 ## Installation
 
-### Option 1: Global Installation (Recommended)
+This fork is not published to npm. The `microsoft-todo-mcp-server` package on npm is
+upstream's build ([jordanburke/microsoft-todo-mcp-server](https://github.com/jordanburke/microsoft-todo-mcp-server)),
+a different codebase that stores its client secret and refresh token in plain JSON. So
+`npm install -g microsoft-todo-mcp-server` and `npx microsoft-todo-mcp-server` do **not**
+install this server. Install it from a clone instead.
+
+### Option 1: Clone and Run Locally (Recommended)
 
 ```bash
-# Install globally using npm
-npm install -g microsoft-todo-mcp-server
-
-# Or using pnpm
-pnpm install -g microsoft-todo-mcp-server
-
-# Or run directly with npx (no installation)
-npx microsoft-todo-mcp-server
+git clone https://github.com/gig-e/microsoft-todo-mcp-server.git
+cd microsoft-todo-mcp-server
+pnpm install
+pnpm run build
+pnpm run setup   # credentials, sign-in, access mode, Claude Desktop config
 ```
 
-The package provides these commands:
+### Option 2: Global Commands From Your Clone
+
+To get the `mstodo-*` commands on your PATH, install the clone globally after building it:
+
+```bash
+cd microsoft-todo-mcp-server
+npm install -g .
+```
+
+npm links the global install to your clone, so a later `git pull` and `pnpm run build`
+update it in place.
+
+This provides these commands:
 
 - `microsoft-todo-mcp-server` - Full package name
 - `mstodo` - Short alias for the MCP server
@@ -48,18 +62,9 @@ The package provides these commands:
 
 With a global install there is no repo to `cd` into, so `mstodo-setup` writes `.env` to the
 per-user config directory (`%APPDATA%\microsoft-todo-mcp\.env` /
-`~/.config/microsoft-todo-mcp/.env`), which survives `npm i -g` upgrades. In a git
+`~/.config/microsoft-todo-mcp/.env`), which survives reinstalls. In a git
 checkout it writes to the repo root instead. Both locations are read at startup, and real
 environment variables (such as the `env` block in your MCP client config) win over both.
-
-### Option 2: Clone and Run Locally
-
-```bash
-git clone https://github.com/jordanburke/microsoft-todo-mcp-server.git
-cd microsoft-todo-mcp-server
-pnpm install
-pnpm run build
-```
 
 ## Azure App Registration
 
@@ -214,8 +219,8 @@ Set it in the MCP server config alongside the command:
 {
   "mcpServers": {
     "microsoftTodo": {
-      "command": "npx",
-      "args": ["--yes", "microsoft-todo-mcp-server"],
+      "command": "node",
+      "args": ["/path/to/microsoft-todo-mcp-server/dist/cli.js"],
       "env": { "MSTODO_ACCESS_MODE": "write" }
     }
   }
@@ -329,13 +334,19 @@ Add to your configuration file:
 {
   "mcpServers": {
     "microsoftTodo": {
-      "command": "npx",
-      "args": ["--yes", "microsoft-todo-mcp-server"],
+      "command": "node",
+      "args": ["/path/to/microsoft-todo-mcp-server/dist/cli.js"],
       "env": { "MSTODO_ACCESS_MODE": "full" }
     }
   }
 }
 ```
+
+Use the absolute path to `dist/cli.js` in your clone (on Windows, for example
+`"C:\\dev\\microsoft-todo-mcp-server\\dist\\cli.js"`). `pnpm run setup` and
+`pnpm run create-config` write this entry for you with the right paths, using the full
+path to the Node that ran them. Don't use `npx microsoft-todo-mcp-server` here: it would
+fetch upstream's npm package instead of this build.
 
 No tokens go in this config. Run `pnpm run auth` once on this machine first. Change
 `MSTODO_ACCESS_MODE` to `read` or `write` to narrow what the assistant can do.
@@ -357,7 +368,7 @@ pnpm run dev          # Build and run CLI in one command
 # Running the Server
 pnpm start            # Run MCP server directly
 pnpm run cli          # Run MCP server via CLI wrapper
-npx microsoft-todo-mcp-server  # Run globally installed version
+mstodo                # Run the server via the global command (Option 2)
 
 # Authentication & Configuration
 pnpm run auth         # Run interactive PKCE sign-in (opens browser)
@@ -544,11 +555,10 @@ MIT License - See [LICENSE](LICENSE) file for details
 
 ## Acknowledgments
 
-- Fork of [@jhirono/todomcp](https://github.com/jhirono/todomcp)
+- Fork of [jordanburke/microsoft-todo-mcp-server](https://github.com/jordanburke/microsoft-todo-mcp-server), itself a fork of [@jhirono/todomcp](https://github.com/jhirono/todomcp)
 - Built on the [Model Context Protocol SDK](https://github.com/modelcontextprotocol/sdk)
 - Uses [Microsoft Graph API](https://developer.microsoft.com/en-us/graph)
 
 ## Support
 
-- [GitHub Issues](https://github.com/jordanburke/microsoft-todo-mcp-server/issues)
-- [npm Package](https://www.npmjs.com/package/microsoft-todo-mcp-server)
+- [Repository](https://github.com/gig-e/microsoft-todo-mcp-server)

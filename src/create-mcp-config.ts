@@ -2,6 +2,7 @@
 
 import fs from "fs"
 import path from "path"
+import { fileURLToPath } from "url"
 
 import { type AccessMode, DEFAULT_ACCESS_MODE, describeAccessMode, parseAccessMode } from "./access-mode.js"
 
@@ -20,11 +21,16 @@ try {
   process.exit(1)
 }
 
+// This install's own cli.js, run by the Node running this script, as setup.ts does.
+// `npx microsoft-todo-mcp-server` would fetch the npm package of that name, which is
+// upstream's build, not this one.
+const cliPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js")
+
 const mcpConfig = {
   mcpServers: {
     microsoftTodo: {
-      command: "npx",
-      args: ["--yes", "microsoft-todo-mcp-server"],
+      command: process.execPath,
+      args: [cliPath],
       env: {
         MSTODO_ACCESS_MODE: accessMode,
       },
