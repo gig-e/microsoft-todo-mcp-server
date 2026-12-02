@@ -37,5 +37,7 @@ export function packageVersion(root = packageRoot): string {
 // Package root wins: dotenv never overwrites an already-set variable, and a checkout's
 // own .env should beat a stale user-level one. Real environment variables (e.g. the MCP
 // config's `env` block) still take precedence over both.
-dotenv.config({ path: packageEnvPath })
-dotenv.config({ path: userEnvPath })
+// quiet: dotenv 17+ announces every load ("injected env (n) from ...") unless told not to.
+// It goes to stderr, so it can't corrupt the stdio protocol, but it's noise in the logs.
+dotenv.config({ path: packageEnvPath, quiet: true })
+dotenv.config({ path: userEnvPath, quiet: true })

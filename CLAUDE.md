@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Build and Development
 
 ```bash
-pnpm install         # Install dependencies (pnpm 11)
+pnpm install         # Install dependencies (pnpm 12)
 pnpm run build       # Build with ts-builds (tsdown) to dist/ directory
 pnpm run dev         # Build and run CLI in one command
 pnpm run validate    # Full chain: format, lint, typecheck, test, build
@@ -63,14 +63,15 @@ Opt-in Azure Container Apps deployment of the same tool set over Streamable HTTP
 walkthrough in `docs/CLOUD_CONNECTOR.md`. Neither `http-server`, `seed-cloud-token` nor
 `local-proxy` is a published bin.
 
-## ts-builds & pnpm 11 Notes
+## ts-builds & pnpm 12 Notes
 
-Built with **ts-builds 3.2.0** (tsdown) on **pnpm 11**. Non-obvious, load-bearing constraints:
+Built with **ts-builds 4** (tsdown, vitest 5) on **pnpm 12**. Non-obvious, load-bearing constraints:
 
-- **Node >= 22.13 required.** pnpm 11 crashes on Node 20 (`ERR_UNKNOWN_BUILTIN_MODULE`). CI runs Node 22.x/24.x; the publish workflow uses Node 24 (`.nvmrc`).
-- **Keep `globals` in `publicHoistPattern`** (`pnpm-workspace.yaml`). `eslint.config.js` imports `globals`, which `*eslint*` does not match. Without the explicit hoist line, resolution falls back to pnpm's incidental `.pnpm` virtual-store hoist, which passes locally but **fails CI** with `Cannot find package 'globals'`. It is load-bearing, not redundant; ts-builds 3.2.0 only adds it for _new_ `init`s, it does not retro-fit this file.
+- **Node >= 22.18 required** (`engines`; the tsdown build floor). pnpm 11+ crashes on Node 20 (`ERR_UNKNOWN_BUILTIN_MODULE`). CI runs Node 22.18.0, 22.x, 24.x and 26.x; the publish workflow uses Node 24 (`.nvmrc`).
+- **pnpm 12 needs `pnpm/action-setup@v6`** in CI. pnpm 12 also locks itself in a `packageManagerDependencies` block at the top of `pnpm-lock.yaml`. It may report "Agent skills awaiting approval" after an install; leave those unapproved.
+- **Keep `globals` in `publicHoistPattern`** (`pnpm-workspace.yaml`). `eslint.config.js` imports `globals`, which `*eslint*` does not match. Without the explicit hoist line, resolution falls back to pnpm's incidental `.pnpm` virtual-store hoist, which passes locally but **fails CI** with `Cannot find package 'globals'`. It is load-bearing, not redundant; ts-builds only adds it for _new_ `init`s, it does not retro-fit this file.
 - **First-party release-age excludes are globs, not pins.** `minimumReleaseAgeExclude` is `*functype*` + `ts-builds`. `pnpm add` auto-adds per-version pins for first-party packages within the 24h cooldown. Collapse them back to the glob (pins re-trip on every release).
-- **`allowBuilds: esbuild: false`** is required under pnpm 11 `strictDepBuilds` (esbuild's binary ships via `@esbuild/<platform>` optional deps; build script not needed).
+- **`allowBuilds: esbuild: false`** is required under pnpm 11+ `strictDepBuilds` (esbuild's binary ships via `@esbuild/<platform>` optional deps; build script not needed).
 - **tsdown emits `.js`, not `.mjs`.** `tsdown.config.ts` forces `outExtensions: () => ({ js: ".js" })` so the `bin`/`main` paths and `./*.js` imports resolve. Don't drop it.
 - **`pnpm install` in a non-TTY shell** may abort with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`; prefix with `CI=true`. Note `CI=true` makes `--frozen-lockfile` the default, so add `--no-frozen-lockfile` when intentionally updating the lockfile.
 

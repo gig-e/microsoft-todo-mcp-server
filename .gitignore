@@ -41,3 +41,6 @@ token-cache.bin
 *.sw?
 .DS_Store
 
+# vitest 5 reporter output and the ts-builds lint report
+.vitest/
+.ts-builds/
